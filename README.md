@@ -200,11 +200,11 @@ Claude would like a new one, the history of plan usage, the log lines that say a
 folders and conversations of Claude Code sessions, and the names of your workspaces. It looks at whether a token is
 there and never at what it contains.
 
-**Perron writes** to `.perron` in your user folder: settings, workspace names, a log of delivered links, and the folders
-of added profiles. The log has the address of a link without its sign-in code. To the system it makes itself known as a
-program that opens `claude://` links, and it starts with the computer if you ask for that. On Windows it also makes
-shortcuts, an entry in the list of installed apps and one for its notifications. If you connect the mod, it adds the
-mod's folder to Claude Code's `settings.json`, and removing Perron takes that back.
+**Perron writes** to `.perron` in your user folder: settings, workspace names, how much of the limits is used, a log of
+delivered links, and the folders of added profiles. The log has the address of a link without its sign-in code. To the
+system it makes itself known as a program that opens `claude://` links, and it starts with the computer if you ask for
+that. On Windows it also makes shortcuts, an entry in the list of installed apps and one for its notifications. If you
+connect the mod, it adds the mod's folder to Claude Code's `settings.json`, and removing Perron takes that back.
 
 **Perron uses the network** for one thing: once a day it asks GitHub whether there is a new release. The request says
 nothing about you, and you can turn it off in the settings. A new version is downloaded only when you press **Update**.

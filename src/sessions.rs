@@ -28,6 +28,9 @@ pub struct Session {
     pub archived: bool,
     #[serde(skip)]
     pub transcript_id: Option<String>,
+    /// The id of the workspace whose limits it uses, if only one can be meant.
+    #[serde(skip)]
+    pub workspace: Option<String>,
     /// In the account and workspace the window is signed in to now.
     pub is_reachable: bool,
 }
@@ -71,6 +74,8 @@ impl Index {
     pub fn refresh(&mut self, config: &Config) -> Vec<Session> {
         let mut best: HashMap<(String, String), Session> = HashMap::new();
         let mut seen = HashSet::new();
+        // The workspaces that have a record of each conversation.
+        let mut homes: HashMap<String, HashSet<String>> = HashMap::new();
         for profile in &config.profiles {
             let data = profile.data_path();
             let now = claude::read_identity(&data);
@@ -97,6 +102,10 @@ impl Index {
                             }
                         };
                         let Some(r) = record else { continue };
+                        let workspace = org.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+                        if let (Some(transcript), Some(workspace)) = (&r.cli_session_id, &workspace) {
+                            homes.entry(transcript.clone()).or_default().insert(workspace.clone());
+                        }
                         let session = Session {
                             id: r.session_id,
                             profile: Some(profile.id.clone()),
@@ -105,6 +114,7 @@ impl Index {
                             last_active: r.last_activity_at,
                             archived: r.is_archived,
                             transcript_id: r.cli_session_id,
+                            workspace,
                             is_reachable,
                         };
                         // One window can hold a session under several workspaces.
@@ -119,6 +129,10 @@ impl Index {
         }
         self.files.retain(|path, _| seen.contains(path));
         let mut all: Vec<Session> = best.into_values().collect();
+        for session in &mut all {
+            let is_shared = session.transcript_id.as_ref().and_then(|id| homes.get(id)).is_some_and(|homes| homes.len() > 1);
+            session.workspace.take_if(|_| is_shared);
+        }
         all.sort_by(|a, b| b.last_active.cmp(&a.last_active).then_with(|| a.id.cmp(&b.id)));
         all
     }
@@ -205,6 +219,7 @@ pub fn terminal_sessions(known: &[Session]) -> Vec<Session> {
                 last_active,
                 archived: false,
                 transcript_id: Some(id.to_owned()),
+                workspace: None,
                 is_reachable: true,
             });
         }
@@ -681,6 +696,27 @@ mod tests {
     }
 
     #[test]
+    fn a_session_on_record_in_two_workspaces_counts_for_neither() {
+        let data = std::env::temp_dir().join(format!("perron-homes-{}", std::process::id()));
+        let record = |workspace: &str, id: &str| {
+            let dir = data.join("claude-code-sessions/account").join(workspace);
+            fs::create_dir_all(&dir).unwrap();
+            let text = format!(r#"{{"sessionId":"local_{id}","cliSessionId":"{id}","lastActivityAt":1}}"#);
+            fs::write(dir.join(format!("local_{id}.json")), text).unwrap();
+        };
+        record("one", "a");
+        record("one", "b");
+        record("two", "b");
+        let mut config = Config::first_run();
+        config.profiles.truncate(1);
+        config.profiles[0].data_dir = Some(data.clone());
+        let all = Index::default().refresh(&config);
+        let workspace = |id: &str| all.iter().find(|s| s.transcript_id.as_deref() == Some(id)).unwrap().workspace.clone();
+        assert_eq!((workspace("a"), workspace("b")), (Some("one".into()), None));
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
     fn search_needs_every_word() {
         let s = Session {
             id: "local_x".into(),
@@ -690,6 +726,7 @@ mod tests {
             last_active: 0,
             archived: false,
             transcript_id: None,
+            workspace: None,
             is_reachable: true,
         };
         assert!(matches(&s, "САД garden"));

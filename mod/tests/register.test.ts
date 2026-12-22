@@ -12,7 +12,11 @@ const PROFILES = [
 function world(on: On, replies: Record<string, object>): string[][] {
   const ran: string[][] = []
 
-  mock.env(on, { USERPROFILE: 'C:\\U', CLAUDE_CODE_EXECPATH: 'C:\\U\\.perron\\windows\\claude-1\\claude.exe' })
+  mock.env(on, {
+    USERPROFILE: 'C:\\U',
+    CLAUDE_CODE_EXECPATH: 'C:\\U\\.perron\\windows\\claude-1\\claude.exe',
+    CLAUDE_CODE_ORGANIZATION_UUID: 'w1',
+  })
   on('session.cwd', () => ({ value: 'D:\\work' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'perron' } }))
@@ -125,4 +129,29 @@ test('the mod speaks the language Perron is set to', async ($, on) => {
   const { text } = await $.command.run({ command: 'perron', args: '' })
 
   expect(text).toMatch(/2\. Работа A \(вы здесь\) · Northwind · закрыт/)
+})
+
+test('the limits that came with an answer go to Perron', async ($, on) => {
+  const ran = world(on, { measured: { ok: true } })
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  const measured = {
+    context: { window: 200_000 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 46.5, resetsAt: '2026-03-03T12:50:00Z' },
+      { kind: 'seven_day', percentUsed: 89 },
+      { kind: 'spend_limit', percentUsed: 3 },
+    ],
+  }
+
+  await $.session.measure({ ...measured, changed: ['context', 'rateLimits'] })
+  await $.session.measure({ ...measured, changed: ['context'] })
+  await $.session.measure({ ...measured, rateLimits: [], changed: ['rateLimits'] })
+
+  expect(ran).toEqual([
+    [
+      'measured',
+      ...['--workspace', 'w1', '--exec', 'C:\\U\\.perron\\windows\\claude-1\\claude.exe', '--config-dir', ''],
+      ...['--five-hours', '46.5', '--five-hours-end', '2026-03-03T12:50:00Z', '--week', '89'],
+    ],
+  ])
 })

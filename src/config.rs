@@ -40,9 +40,10 @@ pub fn perron_dir() -> PathBuf {
 
 /// Whether Perron makes something of this name in its folder. The program in `bin` is not meant.
 fn is_own_name(name: &str) -> bool {
-    const NAMES: [&str; 15] = [
+    const NAMES: [&str; 16] = [
         "config.json", "config.broken.json", "state.json", "workspaces.json", "links.log", "links.old.log",
         "told-limits.json", "updates.json", "updates", "perron.png", "lock", "show.sock", "mod", "terminals", "windows",
+        "limits",
     ];
     // A crash can leave a file half written: `state.1234.tmp`, see `write_json`.
     let is_unfinished = |rest: &str| rest.split_once('.').is_some_and(|(stem, _)| NAMES.contains(&format!("{stem}.json").as_str()));
@@ -240,7 +241,7 @@ static IS_UNREAD: AtomicBool = AtomicBool::new(false);
 
 impl Config {
     /// One profile: the Claude that is already on this computer.
-    fn first_run() -> Self {
+    pub(crate) fn first_run() -> Self {
         let main = Profile {
             id: "main".into(),
             name: tr("Main", "Основной").into(),

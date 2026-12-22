@@ -96,9 +96,14 @@ impl Watcher {
                 frames.follow(&config);
                 let sessions: Vec<Session> =
                     index.refresh(&config).into_iter().filter(|s| !s.archived && s.is_reachable).collect();
+                let activity = live.look(&sessions);
+                for (workspace, point) in live.take_refusals() {
+                    // Without the note the app's own figures are shown, as before.
+                    let _ = crate::limits::note(&workspace, point);
+                }
                 let now = Snapshot {
                     statuses: config.profiles.iter().map(|p| (p.id.clone(), claude::status(p))).collect(),
-                    live: live.look(&sessions),
+                    live: activity,
                     sessions,
                     handles_links: handles_links(),
                     has_claude: claude::is_installed(),

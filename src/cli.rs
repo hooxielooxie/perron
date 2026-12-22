@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use chrono::Local;
+use chrono::{DateTime, Local};
 use serde_json::{Value, json};
 
 use crate::config::{Config, Profile, State, claude_dir, home};
-use crate::workspaces::Names;
 use crate::lang::{self, tr};
+use crate::limits::Point;
+use crate::workspaces::Names;
 use crate::{claude, limits, links, sessions, setup, t};
 
 type Answer = Result<Value, String>;
@@ -21,6 +22,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         "language" => Ok(json!({ "language": if lang::is_russian() { "ru" } else { "en" } })),
         "profiles" => Ok(profiles(&config)),
         "whoami" => whoami(&config, rest),
+        "measured" => measured(&config, rest),
         "open" => open(&config, rest),
         "login" => login(&config, rest),
         "terminal" => terminal(&config, rest),
@@ -121,6 +123,37 @@ fn whoami(config: &Config, args: &[String]) -> Answer {
         json!(name.filter(|name| !name.contains('@')))
     };
     Ok(v)
+}
+
+/// Notes the limits as a session was told them with its last answer.
+fn measured(config: &Config, args: &[String]) -> Answer {
+    let percent = |name| option(args, name).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 100.0));
+    let end = |name| option(args, name).and_then(|v| DateTime::parse_from_rfc3339(v).ok()).map(|at| at.timestamp_millis());
+    let point = Point {
+        at: Local::now().timestamp_millis(),
+        five_hours: percent("--five-hours"),
+        week: percent("--week"),
+        five_hours_end: end("--five-hours-end"),
+        week_end: end("--week-end"),
+    };
+    if point.five_hours.is_none() && point.week.is_none() {
+        return Err(tr("No limits given", "Лимиты не указаны").into());
+    }
+    let exe = PathBuf::from(option(args, "--exec").unwrap_or_default());
+    let cli_dir = option(args, "--config-dir").filter(|d| !d.is_empty()).map_or_else(claude_dir, PathBuf::from);
+    // A session in a window knows its workspace; the window may have moved on to another one.
+    let named = option(args, "--workspace").filter(|id| !id.is_empty()).map(str::to_owned);
+    let workspace = named.or_else(|| {
+        let profile = profile_of(config, &exe, &cli_dir)?;
+        if is_under(&exe, &profile.data_path()) {
+            claude::read_identity(&profile.data_path()).org
+        } else {
+            claude::read_cli_account(&profile.cli_state_file())?.org
+        }
+    });
+    let workspace = workspace.ok_or(tr("This session was not started from a Perron profile", "Эта сессия запущена не из профиля Perron"))?;
+    limits::note(&workspace, point).map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
 }
 
 fn is_under(path: &Path, dir: &Path) -> bool {

@@ -10,7 +10,7 @@ an issue.
 - [Two profiles are in one workspace](#two-profiles-are-in-one-workspace)
 - [A session is missing from the list](#a-session-is-missing-from-the-list)
 - [A Claude I closed comes back](#a-claude-i-closed-comes-back)
-- [The limits are not shown](#the-limits-are-not-shown)
+- [The limits are not shown, or are old](#the-limits-are-not-shown-or-are-old)
 - [The keys do nothing](#the-keys-do-nothing)
 - [Windows shows the old icon](#windows-shows-the-old-icon)
 - [“Claude Desktop is not installed”](#claude-desktop-is-not-installed)
@@ -83,11 +83,16 @@ To close it for good, choose **Close this Claude** in the profile's **More** men
 don't need this Claude for a while, turn on **Don’t open with the others** in the same menu: **Open all** and **Side by
 side** then leave it alone, and it opens only with its own button, its keys or one of its sessions.
 
-## The limits are not shown
+## The limits are not shown, or are old
 
-Perron shows what Claude Desktop measured last. If a window has been closed for more than 5 hours, its 5-hour figure
-is out of date and disappears; the weekly one goes after 7 days. Open the window and they come back. A plan without
-such limits has none to show.
+If a profile has not been used for more than 5 hours, its 5-hour figure is out of date and disappears; the weekly one
+goes after 7 days. Use it and they come back. A plan without such limits has none to show.
+
+**The figures are pale, with a time under them.** That is when they were measured, and they may have changed since.
+Claude Desktop measures the limits when it starts, and goes on only for a day after its menu in the tray was opened. So
+right-click Claude's icon in the tray to have them measured now. Or connect the mod in **Settings**, **Claude**: then
+every answer in Claude Code brings the figures along. Sessions that were already open when you connected or updated the
+mod do it after they are opened again.
 
 ## The keys do nothing
 

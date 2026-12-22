@@ -6,6 +6,12 @@ What changed in Perron, for the people who use it. The format is that of
 
 ## [Unreleased]
 
+### Fixed
+
+- **The limits stay fresh.** Claude Desktop stops measuring them after a while. Now the mod passes on the figures that
+  come with every answer in Claude Code, with the exact time a limit frees up, and Perron notices when a limit has
+  stopped a session. Older figures are pale and say when they were measured.
+
 ## [0.3.0] - 2026-12-22
 
 The first public version.

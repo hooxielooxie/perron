@@ -3,10 +3,10 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use chrono::Local;
+use chrono::{DateTime, Local};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, Layout, Painter, Pos2, Rect, Response, RichText, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Painter, Pos2, Rect, Response, RichText, Sense,
+    Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::editor::Dialog;
@@ -376,14 +376,22 @@ impl App {
                 .into_iter()
                 .filter_map(|(name, percent)| Some((name, percent?)))
                 .collect();
-            let height = 18.0 * shown.len() as f32;
+            // Figures from long ago must not look like those of now.
+            let is_old = usage.is_old(Local::now());
+            let height = 18.0 * shown.len() as f32 + if is_old { 16.0 } else { 0.0 };
             // They grow once the row can be seen.
             let grown = if self.come(i) > 0.6 { 1.0 } else { 0.0 };
             let area = Rect::from_min_size(pos2(words_end - 152.0, middle - height / 2.0), vec2(140.0, height));
+            let mut gauges = ui.new_child(UiBuilder::new().max_rect(area));
+            if is_old {
+                let at = pos2(area.right(), area.bottom() - 7.0);
+                ui.painter().text(at, Align2::RIGHT_CENTER, measured_at(usage.at), plain(11.5), p.dim);
+                gauges.set_opacity(0.5);
+            }
             for (n, (name, percent)) in shown.iter().enumerate() {
                 let at = Rect::from_min_size(area.min + vec2(0.0, 18.0 * n as f32), vec2(area.width(), 18.0));
                 let shown = motion::glide(ui.ctx(), ui.scope_id().with(("gauge", n)), 0.0, f32::from(*percent) * grown, 0.6);
-                gauge(ui, at, name, shown.round() as u8, p);
+                gauge(&gauges, at, name, shown.round() as u8, p);
             }
             let said: Vec<String> = shown.iter().map(|(name, percent)| format!("{name}: {percent}%")).collect();
             let hover = ui.interact(area, ui.scope_id().with(("usage", i)), Sense::click());
@@ -616,6 +624,12 @@ impl App {
             }
         });
     }
+}
+
+/// The time of day, for figures of the last night too, or the day.
+fn measured_at(at: DateTime<Local>) -> String {
+    let is_recent = (Local::now() - at).num_hours() < 20;
+    if is_recent { at.format(tr("at %H:%M", "в %H:%M")).to_string() } else { ago(at) }
 }
 
 /// A part of a row, against the right edge of `area`.

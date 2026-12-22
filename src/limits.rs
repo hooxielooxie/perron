@@ -1,19 +1,23 @@
 //! The plans' limits over time: what was used, how fast, and when a limit will be reached.
 //!
-//! The app notes only percentages, about every quarter of an hour and not while it is closed.
-//! When a window began, when it ends and how fast it fills are inferred from them, and left out
-//! where the notes don't tell.
+//! The app notes only percentages, and stops doing even that when nobody has looked at its tray menu
+//! for a while. So Perron keeps notes of its own beside them, from the mod and from sessions that a
+//! limit has stopped; those also say when a window ends. Where nothing says it, the end is inferred
+//! from the percentages, and left out if they don't tell.
 //!
 //! A window here is the time that a limit counts, five hours or a week, and not one on the screen.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Days, Local, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::claude::Status;
-use crate::config::{Config, Profile};
+use crate::config::{Config, Profile, perron_dir};
 use crate::lang::tr;
 use crate::t;
 
@@ -23,12 +27,22 @@ pub const DAY: i64 = 24 * HOUR;
 /// Notes further apart than this have a hole between them: Claude was closed.
 pub const GAP: i64 = 45 * MINUTE;
 
-/// One measurement, in percent of each limit.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Perron's own notes about a workspace are cut to half when they grow beyond this many bytes.
+const NOTES: u64 = 128 * 1024;
+
+/// One measurement, in percent of each limit, and when each window ends if that was said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Point {
+    #[serde(rename = "t")]
     pub at: i64,
+    #[serde(rename = "fh", default, skip_serializing_if = "Option::is_none")]
     pub five_hours: Option<f32>,
+    #[serde(rename = "sd", default, skip_serializing_if = "Option::is_none")]
     pub week: Option<f32>,
+    #[serde(rename = "fhEnds", default, skip_serializing_if = "Option::is_none")]
+    pub five_hours_end: Option<i64>,
+    #[serde(rename = "sdEnds", default, skip_serializing_if = "Option::is_none")]
+    pub week_end: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -58,12 +72,72 @@ pub fn history(bytes: &[u8], org: &str, now: i64) -> Vec<Point> {
         // One that looks different doesn't hide the others.
         .filter_map(|sample| serde_json::from_value::<Sample>(sample).ok())
         .filter(|s| s.org == org && s.t <= now + 5 * MINUTE)
-        .map(|s| Point { at: s.t, five_hours: percent(s.u.fh), week: percent(s.u.sd) })
+        .map(|s| Point { at: s.t, five_hours: percent(s.u.fh), week: percent(s.u.sd), ..Point::default() })
         .filter(|p| p.five_hours.is_some() || p.week.is_some())
         .collect();
     points.sort_by_key(|p| p.at);
     points.dedup_by_key(|p| p.at);
     points
+}
+
+/// The measurements of both sources, oldest first.
+pub fn merged(mut points: Vec<Point>, noted: Vec<Point>, now: i64) -> Vec<Point> {
+    points.extend(noted.into_iter().filter(|p| p.at <= now + 5 * MINUTE));
+    points.sort_by_key(|p| p.at);
+    points
+}
+
+/// Where Perron's own notes about a workspace are, a line of JSON for each measurement.
+fn notes_file(org: &str) -> Option<PathBuf> {
+    // The name comes from other programs' files and must not lead anywhere else.
+    let is_id = !org.is_empty() && org.len() <= 64 && org.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    is_id.then(|| perron_dir().join("limits").join(format!("{org}.jsonl")))
+}
+
+fn read_notes(text: &str) -> Vec<Point> {
+    // A line that a crash has cut short doesn't hide the others.
+    text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+}
+
+/// What Perron itself has noted about a workspace.
+pub fn noted(org: &str) -> Vec<Point> {
+    let text = notes_file(org).and_then(|file| fs::read_to_string(file).ok());
+    read_notes(&text.unwrap_or_default())
+}
+
+/// Adds a measurement to the notes, unless it is there already.
+pub fn note(org: &str, point: Point) -> io::Result<()> {
+    let file = notes_file(org).ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(file.parent().expect("a file in Perron's folder"))?;
+    let mut text = fs::read_to_string(&file).unwrap_or_default();
+    if read_notes(&text).contains(&point) {
+        return Ok(());
+    }
+    if text.len() as u64 > NOTES {
+        let half = text.len() - NOTES as usize / 2;
+        let from = text.bytes().skip(half).position(|b| b == b'\n').map_or(text.len(), |at| half + at + 1);
+        text.drain(..from);
+        let short = file.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&short, &text).and_then(|()| fs::rename(&short, &file)).inspect_err(|_| drop(fs::remove_file(&short)))?;
+    }
+    // Several sessions may write at once; a short line appended in one piece stays whole.
+    let line = serde_json::to_string(&point)? + "\n";
+    fs::OpenOptions::new().create(true).append(true).open(file)?.write_all(line.as_bytes())
+}
+
+/// The measurement in a transcript's line that says a limit has stopped the session.
+pub fn refusal(entry: &Value) -> Option<Point> {
+    let quota = &entry["quotaLimits"];
+    if quota["status"] != "rejected" {
+        return None;
+    }
+    let at = DateTime::parse_from_rfc3339(entry["timestamp"].as_str()?).ok()?.timestamp_millis();
+    let (full, end) = (Some(100.0), quota["resetsAt"].as_i64().map(|seconds| seconds * 1000));
+    match quota["rateLimitType"].as_str()? {
+        "five_hour" => Some(Point { at, five_hours: full, five_hours_end: end, ..Point::default() }),
+        "seven_day" => Some(Point { at, week: full, week_end: end, ..Point::default() }),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,9 +210,10 @@ impl Outlook {
         let series = |value: fn(&Point) -> Option<f32>| -> Vec<(i64, f32)> {
             points.iter().filter_map(|p| Some((p.at, value(p)?))).collect()
         };
+        let end = |value: fn(&Point) -> Option<i64>| points.iter().rev().find_map(|p| Some((p.at, value(p)?)));
         Self {
-            five_hours: level(&series(|p| p.five_hours), Limit::FiveHours, now),
-            week: level(&series(|p| p.week), Limit::Week, now),
+            five_hours: level(&series(|p| p.five_hours), end(|p| p.five_hours_end), Limit::FiveHours, now),
+            week: level(&series(|p| p.week), end(|p| p.week_end), Limit::Week, now),
         }
     }
 
@@ -162,7 +237,8 @@ fn is_drop(before: f32, after: f32) -> bool {
     after <= before - 5.0 || (after < 0.5 && before >= 1.0)
 }
 
-fn level(values: &[(i64, f32)], limit: Limit, now: i64) -> Option<Level> {
+/// `said` is the last end of a window that was told, and when.
+fn level(values: &[(i64, f32)], said: Option<(i64, i64)>, limit: Limit, now: i64) -> Option<Level> {
     let &(last_at, last) = values.last()?;
     let length = limit.length();
     let mut since = values[0].0;
@@ -187,13 +263,24 @@ fn level(values: &[(i64, f32)], limit: Limit, now: i64) -> Option<Level> {
             start = Some((t0, t1));
         }
     }
-    let is_over = now - last_at >= length || start.is_some_and(|(_, latest)| now >= latest + length);
+    let end = said.filter(|(at, _)| *at >= since).map(|(_, end)| end);
+    // What was measured after that end belongs to the next window, however alike the figures are.
+    if let Some((next, _)) = end.and_then(|end| values.iter().find(|(at, _)| *at >= end)) {
+        since = *next;
+        start = None;
+    }
+    let end = end.filter(|end| last_at < *end);
+    let is_over = match end {
+        Some(end) => now >= end,
+        None => now - last_at >= length || start.is_some_and(|(_, latest)| now >= latest + length),
+    };
     if is_over {
         return Some(Level { used: None, since, resets: None, pace: None, forecast: Forecast::Unknown });
     }
-    let resets = start
+    let guess = start
         .filter(|(earliest, latest)| latest - earliest <= limit.tolerance())
         .map(|(earliest, latest)| Reset { earliest: earliest + length, latest: latest + length });
+    let resets = end.map(|end| Reset { earliest: end, latest: end }).or(guess);
     let pace = match limit {
         Limit::FiveHours => recent_pace(values, now),
         Limit::Week => week_pace(values, since, resets, now),
@@ -527,7 +614,7 @@ mod tests {
     }
 
     fn five(values: &[(i64, f32)], now: i64) -> Level {
-        level(values, Limit::FiveHours, now).unwrap()
+        level(values, None, Limit::FiveHours, now).unwrap()
     }
 
     #[test]
@@ -615,14 +702,14 @@ mod tests {
         let mut values = vec![(T - Q, 70.0), (T, 0.0)];
         values.extend((1..=48).map(|h| (T + h * HOUR, h as f32)));
         let now = T + 48 * HOUR;
-        let week = level(&values, Limit::Week, now).unwrap();
+        let week = level(&values, None, Limit::Week, now).unwrap();
         assert_eq!(week.resets.unwrap().latest, T + 7 * DAY);
         assert_eq!(week.since, T);
         // A percent an hour is full after a hundred hours of the 168.
         let Forecast::FullAt(at) = week.forecast else { panic!("{:?}", week.forecast) };
         assert!((at - (T + 100 * HOUR)).abs() < HOUR);
         let slow: Vec<_> = values.iter().map(|(at, v)| (*at, if *at < T { *v } else { v / 4.0 })).collect();
-        assert_eq!(level(&slow, Limit::Week, now).unwrap().forecast, Forecast::Lasts);
+        assert_eq!(level(&slow, None, Limit::Week, now).unwrap().forecast, Forecast::Lasts);
     }
 
     #[test]
@@ -631,6 +718,52 @@ mod tests {
         values.extend((1..=21).map(|i| (T + i * Q, 40.0 + i as f32)));
         let level = five(&values, T + 21 * Q);
         assert_eq!((level.used, level.resets), (Some(61.0), None));
+    }
+
+    #[test]
+    fn a_told_end_is_better_than_a_guess() {
+        let values = quarters(T, &[60.0, 70.0]);
+        let end = T + 2 * HOUR;
+        let at = |now| level(&values, Some((T + Q, end)), Limit::FiveHours, now).unwrap();
+        assert_eq!((at(T + Q).used, at(T + Q).resets), (Some(70.0), Some(Reset { earliest: end, latest: end })));
+        assert_eq!((at(end - 1).used, at(end).used), (Some(70.0), None));
+        // Measured after it: a window of its own, though the figure hardly differs.
+        let next = [values.clone(), vec![(end + Q, 69.0)]].concat();
+        let level = level(&next, Some((T + Q, end)), Limit::FiveHours, end + Q).unwrap();
+        assert_eq!((level.used, level.since, level.resets), (Some(69.0), end + Q, None));
+    }
+
+    #[test]
+    fn an_end_told_before_an_early_reset_no_longer_counts() {
+        let values = quarters(T, &[60.0, 90.0, 0.0, 3.0]);
+        let level = level(&values, Some((T + Q, T + HOUR)), Limit::FiveHours, T + 3 * Q).unwrap();
+        assert_eq!(level.used, Some(3.0));
+        assert_eq!(level.resets.unwrap().latest, T + 3 * Q + 5 * HOUR);
+    }
+
+    #[test]
+    fn a_session_stopped_by_a_limit_tells_of_it() {
+        let line = r#"{"timestamp":"2026-03-03T10:00:00.500Z","error":"rate_limit","quotaLimits":{"status":"rejected","resetsAt":1772541000,"rateLimitType":"five_hour"}}"#;
+        let point = refusal(&serde_json::from_str(line).unwrap()).unwrap();
+        assert_eq!((point.five_hours, point.week, point.five_hours_end), (Some(100.0), None, Some(1_772_541_000_000)));
+        let outlook = Outlook::of(&[point], point.at + HOUR);
+        assert_eq!(outlook.five_hours.unwrap().forecast, Forecast::Reached);
+        for other in [line.replace("five_hour", "seven_day_opus"), line.replace("rejected", "allowed"), "{}".into()] {
+            assert_eq!(refusal(&serde_json::from_str(&other).unwrap()), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn notes_are_read_line_by_line_and_joined_with_the_apps() {
+        let notes = [Point { at: T + Q, five_hours: Some(46.5), five_hours_end: Some(T + HOUR), ..Point::default() }];
+        let line = serde_json::to_string(&notes[0]).unwrap();
+        assert_eq!(read_notes(&format!("{line}\n{{\"t\":5,\"f")), notes);
+        let app = vec![Point { at: T + 2 * Q, five_hours: Some(50.0), ..Point::default() }];
+        let all = merged(app, notes.to_vec(), T + HOUR);
+        assert_eq!(all.iter().map(|p| p.at).collect::<Vec<_>>(), [T + Q, T + 2 * Q]);
+        for bad in ["", "../config", r"a\b", "a.b"] {
+            assert_eq!(notes_file(bad), None, "{bad}");
+        }
     }
 
     fn outlook(used: f32, since: i64) -> Outlook {

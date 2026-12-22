@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn a_hole_parts_the_line() {
-        let at = |minutes: i64| Point { at: minutes * 60_000, five_hours: Some(1.0), week: None };
+        let at = |minutes: i64| Point { at: minutes * 60_000, five_hours: Some(1.0), ..Point::default() };
         let parts = stretches(&[at(0), at(15), at(120), at(135)], |q| q.five_hours);
         assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
         assert!(stretches(&[at(0)], |q| q.week).is_empty());

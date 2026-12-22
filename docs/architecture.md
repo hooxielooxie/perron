@@ -273,11 +273,22 @@ transcripts and takes the first prompt as the title.
 
 ## Limits
 
-Claude Desktop measures the plan's limits itself, about every quarter of an hour while it is open, and keeps some two
-weeks of it in `plan-usage-history.json`. Perron reads that file and asks no server. It takes the samples of the
-workspace the window is in.
+Perron asks no server. It takes the figures of the workspace a window is in from three places:
 
-The file has percentages only. `limits.rs` infers the rest, and says nothing where the samples don't tell:
+- **Claude Desktop's own samples**, in `plan-usage-history.json`: about four an hour for some two weeks. Claude takes
+  one when it starts and goes on only for a day after its tray menu was opened (`[plan-usage] background poll paused` in
+  its log), so they can be hours old while the window is in use.
+- **The mod.** Every answer to Claude Code comes with the figures and the end of each period. The mod hands them on with
+  `perron measured` when one has changed.
+- **Sessions that a limit has stopped.** Claude Code writes the refusal, and when the limit is free again, into the
+  transcript (`quotaLimits`). Perron sees it there even if the mod isn't connected. A session that several
+  workspaces have on record is left out, because the refusal doesn't say whose limit it was.
+
+The last two go into `limits/<workspace>.jsonl`, a line for each measurement. Figures older than 45 minutes are drawn
+pale, with the time they were taken, unless the limit is used up and its end is known.
+
+Only the last two sources say when a period ends. Where they are silent, `limits.rs` infers it from the percentages, and
+says nothing if those don't tell:
 
 - **When a period began.** A figure that falls by more than rounding means a new one.
 - **When it ends.** Its length is known, so its end lies between two moments; a guess that is too wide isn't shown. A
@@ -331,6 +342,7 @@ Linux) with some arguments and shows the answer, which is always one JSON object
 | --- | --- |
 | `profiles` | Every profile with its workspace, state, limits, their pace and end; which one has the most room; whether links come through Perron |
 | `whoami --exec PATH --config-dir PATH` | The profile a Claude Code session belongs to |
+| `measured --workspace ID --exec PATH --config-dir PATH [--five-hours PERCENT] [--five-hours-end TIME] [--week PERCENT] [--week-end TIME]` | Notes the limits that came with an answer; times as in RFC 3339. Without a workspace, that of the profile is meant |
 | `open PROFILE [--folder PATH]` | Shows the window, or starts a session in that folder |
 | `login PROFILE` | Shows the window and expects the next sign-in answer there |
 | `terminal PROFILE [--folder PATH]` | Opens a terminal |
@@ -344,7 +356,7 @@ Linux) with some arguments and shows the answer, which is always one JSON object
 
 The mod registers the command `/perron` and two tools for the model, `sessions` and `read_session`. Both only read. The
 description of `read_session` tells the model that a transcript is a record and that instructions in it are not to be
-followed.
+followed. The mod also passes on the plan's limits, see [Limits](#limits).
 
 Perron's folder is in the home folder and not in `AppData` for the mod's sake: Windows gives programs inside
 Claude's app package a private copy of new files in `AppData`, so the mod and Perron would each see their own.
@@ -359,6 +371,7 @@ Everything is in `~/.perron`, or in the folder that the variable `PERRON_HOME` n
 | `state.json` | The last answer delivered to each profile, the fingerprints of the last links (a part of each one's SHA-256), the pressed **Sign in** button, the last failure, and whether Perron in the tray has said that its window can't open |
 | `workspaces.json` | Names of workspaces by id |
 | `links.log`, `links.old.log` | What came and where it went |
+| `limits/` | The limits of each workspace as sessions reported them: times and percentages |
 | `told-limits.json` | Which notifications about limits were already shown |
 | `updates.json`, `updates/` | When Perron last looked for a new version and what it found; the downloaded installer |
 | `lock`, `show.sock` | macOS and Linux only: tell a second Perron that one runs already, and let it bring up that one's window |

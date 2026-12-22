@@ -667,6 +667,7 @@ mod tests {
             last_active: (now - chrono::Duration::days(days_ago)).timestamp_millis(),
             archived: false,
             transcript_id: None,
+            workspace: None,
             is_reachable: true,
         };
         let rows = arrange(vec![session("a", 0), session("b", 1), session("c", 30)], &["c".into()], Grouping::Day, now);

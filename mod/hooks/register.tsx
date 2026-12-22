@@ -192,6 +192,29 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Claude Desktop stops measuring the limits when nobody looks at its tray menu; every answer brings them along.
+  on('session.measure', async ($, e, next) => {
+    const five = e.rateLimits.find(limit => limit.kind === 'five_hour')
+    const week = e.rateLimits.find(limit => limit.kind === 'seven_day')
+    const args: string[] = []
+
+    if (five !== undefined) args.push('--five-hours', String(five.percentUsed))
+    if (five?.resetsAt !== undefined) args.push('--five-hours-end', five.resetsAt)
+    if (week !== undefined) args.push('--week', String(week.percentUsed))
+    if (week?.resetsAt !== undefined) args.push('--week-end', week.resetsAt)
+
+    if (e.changed.includes('rateLimits') && args.length > 0) {
+      const exec = (await $.env.get('CLAUDE_CODE_EXECPATH')) ?? ''
+      const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? ''
+      const workspace = (await $.env.get('CLAUDE_CODE_ORGANIZATION_UUID')) ?? ''
+
+      // Perron shows older figures without it, so a failure is not worth a word here.
+      await perron($, ['measured', '--workspace', workspace, '--exec', exec, '--config-dir', dir, ...args]).catch(() => undefined)
+    }
+
+    return next(e)
+  })
+
   on('command.run', { command: 'perron' }, async ($, e) => {
     try {
       return { text: await command($, e.args) }

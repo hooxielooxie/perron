@@ -14,7 +14,7 @@ use crate::config::{Config, Profile, claude_dir};
 #[cfg(windows)]
 use crate::config::{env_dir, home};
 use crate::lang::tr;
-use crate::limits::{self, Outlook, Point};
+use crate::limits::{self, Forecast, Outlook, Point};
 use crate::{t, win};
 #[cfg(unix)]
 use win::{has_desktop, show_terminal, start_desktop, terminal_script};
@@ -203,7 +203,7 @@ pub fn read_cli_account(state_file: &Path) -> Option<CliAccount> {
     Some(CliAccount { account: text("accountUuid")?, org: text("organizationUuid"), org_name: text("organizationName") })
 }
 
-/// Percent of the plan's limits used, as the app last measured them.
+/// Percent of the plan's limits used, as last measured.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Usage {
     pub five_hours: Option<u8>,
@@ -213,10 +213,11 @@ pub struct Usage {
     pub outlook: Outlook,
 }
 
-/// Every measurement of the plan's limits the app keeps for this workspace, about two weeks.
+/// Every measurement of this workspace's limits: those the app keeps for about two weeks, and Perron's own.
 pub fn usage_history(data_dir: &Path, org: &str, now: DateTime<Local>) -> Vec<Point> {
     let bytes = fs::read(data_dir.join("plan-usage-history.json")).unwrap_or_default();
-    limits::history(&bytes, org, now.timestamp_millis())
+    let now = now.timestamp_millis();
+    limits::merged(limits::history(&bytes, org, now), limits::noted(org), now)
 }
 
 fn usage_from(history: &[Point], now: DateTime<Local>) -> Option<Usage> {
@@ -226,6 +227,15 @@ fn usage_from(history: &[Point], now: DateTime<Local>) -> Option<Usage> {
     let (five_hours, week) = (percent(outlook.five_hours), percent(outlook.week));
     let at = Local.timestamp_millis_opt(history.last()?.at).single()?;
     (five_hours.is_some() || week.is_some()).then_some(Usage { five_hours, week, at, outlook })
+}
+
+impl Usage {
+    /// Whether the figures may have changed since. One used up stays so until its known end.
+    pub fn is_old(&self, now: DateTime<Local>) -> bool {
+        let levels = [self.outlook.five_hours, self.outlook.week];
+        let is_settled = levels.into_iter().flatten().any(|l| l.forecast == Forecast::Reached && l.resets.is_some());
+        !is_settled && (now - self.at).num_milliseconds() > limits::GAP
+    }
 }
 
 pub fn is_running(profile: &Profile) -> bool {

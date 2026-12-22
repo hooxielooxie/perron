@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
+use crate::limits::{self, Point};
 use crate::sessions::{self, Session};
 
 /// A transcript that has been still for longer belongs to a session that was stopped halfway.
@@ -29,12 +30,15 @@ struct Seen {
     path: PathBuf,
     len: u64,
     says: Option<Activity>,
+    /// When a limit stopped it last, once that was passed on.
+    refused_at: Option<i64>,
 }
 
 /// Remembers the files, so that only transcripts that have grown are read again.
 #[derive(Default)]
 pub struct Live {
     seen: HashMap<String, Seen>,
+    refusals: Vec<(String, Point)>,
 }
 
 impl Live {
@@ -44,13 +48,20 @@ impl Live {
         // With room to spare: the app's own time of a session can lag behind the transcript.
         let since = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().saturating_sub(4 * FRESH);
         let recent = sessions.iter().filter(|s| s.last_active >= since.as_millis() as i64);
-        recent.filter_map(|s| Some((s.id.clone(), self.look_at(s.transcript_id.as_deref()?, now)?))).collect()
+        recent
+            .filter_map(|s| Some((s.id.clone(), self.look_at(s.transcript_id.as_deref()?, s.workspace.as_deref(), now)?)))
+            .collect()
     }
 
-    fn look_at(&mut self, transcript: &str, now: SystemTime) -> Option<Activity> {
+    /// Limits that have stopped a session since this was last asked, with the workspace of each.
+    pub fn take_refusals(&mut self) -> Vec<(String, Point)> {
+        std::mem::take(&mut self.refusals)
+    }
+
+    fn look_at(&mut self, transcript: &str, workspace: Option<&str>, now: SystemTime) -> Option<Activity> {
         if !self.seen.contains_key(transcript) {
             let path = sessions::transcript_path(transcript)?;
-            self.seen.insert(transcript.to_owned(), Seen { path, len: 0, says: None });
+            self.seen.insert(transcript.to_owned(), Seen { path, len: 0, says: None, refused_at: None });
         }
         let seen = self.seen.get_mut(transcript)?;
         let Ok(meta) = fs::metadata(&seen.path) else {
@@ -59,7 +70,13 @@ impl Live {
         };
         if meta.len() != seen.len {
             seen.len = meta.len();
-            seen.says = tail(&seen.path).ok().and_then(|text| last_word(&text)).or(seen.says);
+            let text = tail(&seen.path).unwrap_or_default();
+            seen.says = last_word(&text).or(seen.says);
+            if let (Some(workspace), Some(point)) = (workspace, last_refusal(&text))
+                && seen.refused_at.replace(point.at) != Some(point.at)
+            {
+                self.refusals.push((workspace.to_owned(), point));
+            }
         }
         let age = now.duration_since(meta.modified().ok()?).unwrap_or_default();
         seen.says.filter(|says| age < if *says == Activity::Working { STILL_AT_WORK } else { FRESH })
@@ -73,6 +90,11 @@ fn tail(path: &Path) -> std::io::Result<String> {
     let mut bytes = Vec::new();
     file.take(TAIL).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn last_refusal(text: &str) -> Option<Point> {
+    let mut lines = text.lines().rev().filter(|line| line.contains(r#""quotaLimits""#));
+    lines.find_map(|line| limits::refusal(&serde_json::from_str(line).ok()?))
 }
 
 /// Whose turn it is after the last message in this end of a transcript.
@@ -161,12 +183,29 @@ mod tests {
         let file = std::env::temp_dir().join(format!("perron-live-{}.jsonl", std::process::id()));
         fs::write(&file, RUNS).unwrap();
         let mut live = Live::default();
-        live.seen.insert("a".into(), Seen { path: file.clone(), len: 0, says: None });
+        live.seen.insert("a".into(), Seen { path: file.clone(), len: 0, says: None, refused_at: None });
         let now = SystemTime::now();
-        assert_eq!(live.look_at("a", now), Some(Activity::Working));
-        assert_eq!(live.look_at("a", now + Duration::from_secs(16 * 60)), None);
+        assert_eq!(live.look_at("a", None, now), Some(Activity::Working));
+        assert_eq!(live.look_at("a", None, now + Duration::from_secs(16 * 60)), None);
         fs::write(&file, format!("{RUNS}\n{DONE}")).unwrap();
-        assert_eq!(live.look_at("a", now + Duration::from_secs(16 * 60)), Some(Activity::YourTurn));
+        assert_eq!(live.look_at("a", None, now + Duration::from_secs(16 * 60)), Some(Activity::YourTurn));
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_limit_that_stopped_a_session_is_passed_on_once() {
+        let file = std::env::temp_dir().join(format!("perron-refused-{}.jsonl", std::process::id()));
+        let refused = r#"{"type":"assistant","timestamp":"2026-03-03T10:00:00Z","quotaLimits":{"status":"rejected","resetsAt":1772541000,"rateLimitType":"five_hour"},"message":{"role":"assistant","stop_reason":"stop_sequence","content":[]}}"#;
+        fs::write(&file, format!("{ASKED}\n{refused}")).unwrap();
+        let mut live = Live::default();
+        live.seen.insert("a".into(), Seen { path: file.clone(), len: 0, says: None, refused_at: None });
+        live.look_at("a", Some("work"), SystemTime::now());
+        let told = live.take_refusals();
+        assert!(matches!(&told[..], [(workspace, point)] if workspace == "work" && point.five_hours == Some(100.0)));
+        // More is written after it, and the old line is still in sight.
+        fs::write(&file, format!("{ASKED}\n{refused}\n{ASKED}")).unwrap();
+        assert_eq!(live.look_at("a", Some("work"), SystemTime::now()), Some(Activity::Working));
+        assert!(live.take_refusals().is_empty());
         fs::remove_file(file).unwrap();
     }
 }
