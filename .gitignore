@@ -1,0 +1,6 @@
+/target
+/dist
+__pycache__/
+*.pyc
+.DS_Store
+/look*.png

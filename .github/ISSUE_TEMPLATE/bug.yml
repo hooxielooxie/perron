@@ -1,0 +1,36 @@
+name: Something doesn't work
+description: Tell us what went wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        [Troubleshooting](https://github.com/hooxielooxie/perron/blob/main/docs/troubleshooting.md) may have the answer already.
+        Never paste a full `claude://` link: it can hold a sign-in code.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: Steps to repeat it help most.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Perron
+      description: In the settings, under About.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows 11, Windows 10, macOS, Linux]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Last lines of links.log
+      description: Only if it is about a sign-in or a link. The file is in the .perron folder of your user folder and holds no codes.
+      render: text

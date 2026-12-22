@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Perron
+GenericName=Claude launcher
+GenericName[ru]=Лаунчер для Claude
+Comment=Several Claudes, each with its own sign-in
+Comment[ru]=Несколько Claude, каждый со своим входом
+Exec=perron %u
+Icon=perron
+Terminal=false
+Categories=Utility;Development;
+Keywords=claude;profiles;accounts;workspaces;
+MimeType=x-scheme-handler/claude;
+StartupWMClass=Perron
+StartupNotify=true

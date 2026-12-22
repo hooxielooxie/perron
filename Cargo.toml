@@ -1,0 +1,64 @@
+[package]
+name = "perron"
+version = "0.3.0"
+edition = "2024"
+description = "Several Claude Desktop windows side by side, each with its own sign-in"
+license = "MIT"
+repository = "https://github.com/hooxielooxie/perron"
+readme = "README.md"
+keywords = ["claude", "launcher", "accounts", "profiles", "desktop"]
+categories = ["command-line-utilities", "gui"]
+publish = false
+
+[dependencies]
+chrono = { version = "0.4.46", features = ["serde"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "accesskit", "links"] }
+raw-window-handle = "0.6.2"
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+snap = "1.1.2"
+sys-locale = "0.3.2"
+url = "2.5.9"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu_no_default_features"] }
+tray-icon = "0.28.0"
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_RestartManager", "Win32_System_DataExchange", "Win32_Storage_Xps", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "std", "wgsl"] }
+winreg = "0.56.0"
+
+[target.'cfg(unix)'.dependencies]
+global-hotkey = "0.11.0"
+libc = "0.2.192"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["x11", "wayland"] }
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSRunningApplication", "NSWorkspace", "libc"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSError", "NSString", "NSURL", "libc", "objc2-core-services"] }
+tray-icon = "0.28.0"
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
+[lints.clippy]
+# Pairs of senders and receivers read well enough as they are.
+type_complexity = "allow"
+# Tests compare lists of found places, and some lists have one.
+single_range_in_vec_init = "allow"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

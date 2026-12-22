@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The variable names another kind of Mac when GitHub has none of the usual ones free.
+        os: [windows-latest, "${{ vars.MACOS_RUNNER || 'macos-latest' }}", ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Libraries for Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libxkbcommon-dev libwayland-dev
+          # What the window opens while it runs, and a screen to look at it on.
+          sudo apt-get install --yes --no-install-recommends xvfb xauth libegl1 libgl1 libgl1-mesa-dri \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0 fonts-noto-core
+      - name: Rust
+        run: |
+          rustup set profile minimal
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The icon is put in by windres, which belongs to the GNU tools.
+            toolchain=stable-x86_64-pc-windows-gnu
+          else
+            toolchain=stable
+          fi
+          rustup toolchain install "$toolchain" --component clippy --no-self-update
+          rustup default "$toolchain"
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - run: cargo test --locked
+      - name: Clippy
+        if: runner.os == 'Windows'
+        run: cargo clippy --locked --all-targets -- -D warnings
+      # Nobody has gone through what it says about the code of these two yet.
+      - name: Clippy, for information
+        if: runner.os != 'Windows'
+        run: cargo clippy --locked --all-targets
+      - name: Pictures of the window
+        if: runner.os != 'Windows'
+        timeout-minutes: 15
+        run: bash tools/tour.sh pictures
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os != 'Windows'
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
+
+  packaging:
+    name: Packaging files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          for script in packaging/*.sh packaging/*/*.sh tools/*.sh; do bash -n "$script"; done
+          shellcheck --severity=warning packaging/*.sh packaging/*/*.sh tools/*.sh
+          python3 -c 'import plistlib; plistlib.load(open("packaging/macos/Info.plist", "rb"))'
+          bash packaging/version.sh
+      - name: The script for Windows can be read
+        shell: pwsh
+        run: |
+          $file = Resolve-Path packaging/windows/try.ps1
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref] $null, [ref] $errors)
+          if ($errors) { $errors; exit 1 }

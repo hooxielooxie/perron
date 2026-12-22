@@ -1,0 +1,248 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Builds every package without making a release, to try the pipeline out.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: version
+        name: Compare the tag, Cargo.toml and CHANGELOG.md
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$(bash packaging/version.sh "$GITHUB_REF_NAME")
+          else
+            version=$(bash packaging/version.sh)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust with the GNU tools
+        run: |
+          rustup set profile minimal
+          rustup toolchain install stable-x86_64-pc-windows-gnu --no-self-update
+          rustup default stable-x86_64-pc-windows-gnu
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist, portable | Out-Null
+          Copy-Item target/release/perron.exe "dist/Perron-Setup-$env:VERSION-x64.exe"
+          Copy-Item target/release/perron.exe, LICENSE, README.md, THIRD-PARTY.txt portable
+          Compress-Archive -Path portable/* -DestinationPath "dist/Perron-$env:VERSION-x64-portable.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-windows
+          path: dist/*
+          if-no-files-found: error
+
+  try-windows:
+    name: Try on Windows
+    needs: [check, windows]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-windows
+          path: packages
+      - name: Install, use and remove
+        shell: pwsh
+        run: ./packaging/windows/try.ps1 -Version $env:VERSION -Packages packages -Out tried
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tried-windows
+          path: tried
+          retention-days: 14
+
+  macos:
+    name: macOS
+    needs: check
+    # The variable names another kind of Mac when GitHub has none of the usual ones free.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust for both processors
+        run: |
+          rustup set profile minimal
+          rustup toolchain install stable --no-self-update --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Package
+        run: |
+          set -euo pipefail
+          lipo -create -output perron-universal \
+            target/aarch64-apple-darwin/release/perron target/x86_64-apple-darwin/release/perron
+          lipo -info perron-universal
+          bash packaging/macos/build.sh "$VERSION" perron-universal dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-macos
+          path: dist/*
+          if-no-files-found: error
+
+  try-macos:
+    name: Try on macOS
+    needs: [check, macos]
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-macos
+          path: packages
+      - name: Install, use and remove
+        run: bash packaging/macos/try.sh "$VERSION" packages tried
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tried-macos
+          path: tried
+          retention-days: 14
+
+  linux:
+    name: Linux
+    needs: check
+    # The oldest Ubuntu there is a machine for: a program runs on its C library and newer ones.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends dpkg-dev libxkbcommon-dev libwayland-dev
+      - name: Rust
+        run: |
+          rustup set profile minimal
+          rustup toolchain install stable --no-self-update
+          rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Package
+        run: bash packaging/linux/build.sh "$VERSION" target/release/perron dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-linux
+          path: dist/*
+          if-no-files-found: error
+
+  try-linux:
+    name: Try on Linux
+    needs: [check, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-linux
+          path: packages
+      - name: Install, use and remove
+        run: bash packaging/linux/try.sh "$VERSION" packages tried
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tried-linux
+          path: tried
+          retention-days: 14
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [check, try-windows, try-macos, try-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          # The packages alone: what the trials left behind is no part of a release.
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash packaging/notes.sh "$VERSION" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft --verify-tag --title "Perron $VERSION" --notes-file notes.md

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hooxielooxie.perron</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Perron</name>
+  <summary>Several Claudes, each with its own sign-in</summary>
+  <developer id="io.github.hooxielooxie">
+    <name>Perron contributors</name>
+  </developer>
+  <description>
+    <p>
+      Perron opens several Claude Desktop windows, each with its own account or workspace, brings
+      every sign-in answer to the window that asked for it, and lists the Claude Code sessions of
+      all of them in one place.
+    </p>
+    <p>
+      The Linux version is a preview. Perron is not affiliated with Anthropic.
+    </p>
+  </description>
+  <launchable type="desktop-id">perron.desktop</launchable>
+  <url type="homepage">https://github.com/hooxielooxie/perron</url>
+  <url type="bugtracker">https://github.com/hooxielooxie/perron/issues</url>
+  <provides>
+    <binary>perron</binary>
+    <mediatype>x-scheme-handler/claude</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="__VERSION__" date="__DATE__"/>
+  </releases>
+</component>
