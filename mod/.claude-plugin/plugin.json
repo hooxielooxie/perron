@@ -1,5 +1,5 @@
 {
   "name": "perron",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Several Claudes side by side: /perron switches between them, and Claude can read the sessions of the others."
 }

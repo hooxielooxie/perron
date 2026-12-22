@@ -6,11 +6,14 @@ What changed in Perron, for the people who use it. The format is that of
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
 ### Fixed
 
 - **The limits stay fresh.** Claude Desktop stops measuring them after a while. Now the mod passes on the figures that
   come with every answer in Claude Code, with the exact time a limit frees up, and Perron notices when a limit has
-  stopped a session. Older figures are pale and say when they were measured.
+  stopped a session. Older figures are pale and say when they were measured. Sessions that are open while you update
+  begin to do this once they are opened again.
 
 ## [0.3.0] - 2026-12-22
 
@@ -67,5 +70,6 @@ The first public version.
 - The tray icon, Ctrl+Alt+1…3, light and dark themes.
 - The Claude Code mod: `/perron`, and tools to list and read the sessions of the other windows.
 
-[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.1
 [0.3.0]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.0
