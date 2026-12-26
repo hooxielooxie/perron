@@ -6,6 +6,13 @@ What changed in Perron, for the people who use it. The format is that of
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-26
+
+### Fixed
+
+- **Claude can read the sessions of other windows.** Claude Code refused every answer of the mod's two tools, so
+  asking about a session in another window ended in an error.
+
 ## [0.3.1] - 2026-12-23
 
 ### Fixed
@@ -70,6 +77,7 @@ The first public version.
 - The tray icon, Ctrl+Alt+1…3, light and dark themes.
 - The Claude Code mod: `/perron`, and tools to list and read the sessions of the other windows.
 
-[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.2
 [0.3.1]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.1
 [0.3.0]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.0

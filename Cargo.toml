@@ -1,6 +1,6 @@
 [package]
 name = "perron"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 description = "Several Claude Desktop windows side by side, each with its own sign-in"
 license = "MIT"
