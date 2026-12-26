@@ -113,8 +113,9 @@ test('the model finds and reads another session', async ($, on) => {
   const found = await $.tool.call({ tool: 'mcp__perron__sessions', query: 'отчёт' })
   const read = await $.tool.call({ tool: 'mcp__perron__read_session', id: 's1', last: 5 })
 
-  expect(found.result).toEqual({ sessions: [{ id: 's1' }] })
-  expect(read.result).toEqual({ id: 's1', messages: [] })
+  // Claude Code refuses an object as a tool's result, but the test kit lets it pass.
+  expect(found.result).toBe('{"sessions":[{"id":"s1"}]}')
+  expect(read.result).toBe('{"id":"s1","messages":[]}')
   expect(ran).toEqual([
     ['sessions', '--limit', '30', '--query', 'отчёт'],
     ['read', 's1', '--last', '5'],

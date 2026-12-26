@@ -78,6 +78,14 @@ function sessionLine(s: Session): string {
   return `${s.lastActive} · ${s.profile} · ${s.title}\n  ${s.folder}`
 }
 
+// Answers a tool's call. Claude Code takes text as a tool's result and refuses an object.
+async function answer($: Engine, args: string[]): Promise<{ result: string } | { deny: string }> {
+  return perron<object>($, args).then(
+    reply => ({ result: JSON.stringify(reply) }),
+    (error: Error) => ({ deny: error.message }),
+  )
+}
+
 async function command($: Engine, args: string): Promise<string> {
   const words = args.trim().split(/\s+/).filter(Boolean)
   const [first, ...rest] = words
@@ -229,16 +237,10 @@ export const register: Register = on => {
     if (typeof e.query === 'string') args.push('--query', e.query)
     if (typeof e.profile === 'string') args.push('--profile', e.profile)
 
-    return perron<object>($, args).then(
-      result => ({ result }),
-      (error: Error) => ({ deny: error.message }),
-    )
+    return answer($, args)
   })
 
   on('tool.run', { tool: 'mcp__perron__read_session' }, async ($, e) =>
-    perron<object>($, ['read', String(e.id), '--last', String(e.last ?? 30)]).then(
-      result => ({ result }),
-      (error: Error) => ({ deny: error.message }),
-    ),
+    answer($, ['read', String(e.id), '--last', String(e.last ?? 30)]),
   )
 }
