@@ -321,7 +321,7 @@ fn recent_pace(values: &[(i64, f32)], now: i64) -> Option<f32> {
     let (first_at, before) = values[first];
     let (hours, rise) = ((last_at - first_at) as f32 / HOUR as f32, last - before);
     let is_in_use = last_use.is_some_and(|at| last_at - at <= GAP);
-    (is_in_use && hours >= 0.4 && rise >= 2.0).then(|| rise / hours)
+    (is_in_use && hours >= 0.4 && rise >= 2.0).then_some(rise / hours)
 }
 
 /// The pace of the week so far, nights and days off included: days ahead have those too.
