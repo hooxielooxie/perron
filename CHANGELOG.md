@@ -6,6 +6,14 @@ What changed in Perron, for the people who use it. The format is that of
 
 ## [Unreleased]
 
+## [0.3.4] - 2027-01-01
+
+### Fixed
+
+- **A click on Claude's notification no longer wakes the first Claude.** In 0.3.3 its window still flashed up for a moment
+  before the right one came, and if it was open already the click was often missed. Now Perron takes the click before
+  that Claude hears of it, and only the right window appears.
+
 ## [0.3.3] - 2027-01-01
 
 ### Fixed
@@ -88,7 +96,8 @@ The first public version.
 - The tray icon, Ctrl+Alt+1…3, light and dark themes.
 - The Claude Code mod: `/perron`, and tools to list and read the sessions of the other windows.
 
-[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.4
 [0.3.3]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.3
 [0.3.2]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.2
 [0.3.1]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.1
