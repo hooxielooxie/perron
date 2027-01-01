@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
+use std::ops::Range;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -43,10 +44,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendIn
 use windows_sys::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EnumWindows, FindWindowExW, GW_OWNER, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetWindow, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
-    HWND_MESSAGE, HWND_TOP, IsIconic, IsWindowVisible, PW_RENDERFULLCONTENT, SMTO_ABORTIFHUNG, SW_RESTORE,
+    GetForegroundWindow, GetPropW, GetWindow, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
+    HWND_MESSAGE, HWND_TOP, IsIconic, IsWindowVisible, PW_RENDERFULLCONTENT, SMTO_ABORTIFHUNG, SW_HIDE, SW_RESTORE,
     SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WM_COPYDATA,
+    SendMessageTimeoutW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, ShowWindowAsync, WINDOWPLACEMENT,
+    WM_COPYDATA,
 };
 
 /// After this long a crash is no longer one of those that follow each other at the start.
@@ -110,19 +112,50 @@ pub fn pid_for_data_dir(data_dir: &Path) -> Option<u32> {
     message_window(data_dir).map(|(_, pid)| pid)
 }
 
-fn message_window(data_dir: &Path) -> Option<(HWND, u32)> {
-    let class = wide("Chrome_MessageWindow");
+/// The class of the hidden window by which a Claude finds another that runs on its data folder.
+pub const MESSAGE_WINDOW: [u16; 21] = fixed("Chrome_MessageWindow");
+/// What only Perron's own window of that kind has, see `door.rs`.
+pub const DOOR: [u16; 12] = fixed("Perron.Door");
+
+/// An ASCII text as Windows wants it, with a NUL at its end.
+const fn fixed<const N: usize>(text: &str) -> [u16; N] {
+    let (from, mut to, mut i) = (text.as_bytes(), [0; N], 0);
+    assert!(from.len() + 1 == N);
+    while i < from.len() {
+        to[i] = from[i] as u16;
+        i += 1;
+    }
+    to
+}
+
+/// The windows at which a start of Claude on `data_dir` would arrive, the one it finds first before the others.
+fn doors(data_dir: &Path) -> impl Iterator<Item = HWND> {
     let title = wide(data_dir);
-    let mut pid = 0;
-    // SAFETY: both strings are NUL-terminated and outlive the calls.
-    let found = unsafe {
-        let found = FindWindowExW(HWND_MESSAGE, ptr::null_mut(), class.as_ptr(), title.as_ptr());
-        if !found.is_null() {
-            GetWindowThreadProcessId(found, &mut pid);
-        }
-        found
+    let next = move |after: HWND| {
+        // SAFETY: both strings are NUL-terminated and outlive the call; a stale handle only makes it fail.
+        let found = unsafe { FindWindowExW(HWND_MESSAGE, after, MESSAGE_WINDOW.as_ptr(), title.as_ptr()) };
+        (!found.is_null()).then_some(found)
     };
-    (pid != 0).then_some((found, pid))
+    let first = next(ptr::null_mut());
+    std::iter::successors(first, move |found| next(*found)).take(8)
+}
+
+/// Whether a start of Claude on `data_dir` would arrive at this window.
+pub fn is_found_first(window: isize, data_dir: &Path) -> bool {
+    doors(data_dir).next() == Some(window as HWND)
+}
+
+fn owner(window: HWND) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: a stale handle only makes the call fail.
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    (pid != 0).then_some(pid)
+}
+
+fn message_window(data_dir: &Path) -> Option<(HWND, u32)> {
+    // SAFETY: the name is NUL-terminated; a stale handle only makes the call fail.
+    let is_claude = |window: &HWND| unsafe { GetPropW(*window, DOOR.as_ptr()) }.is_null();
+    doors(data_dir).filter(is_claude).find_map(|window| Some((window, owner(window)?)))
 }
 
 /// Hands a command line to the Claude that runs on `data_dir`, and says whether it took it.
@@ -130,8 +163,22 @@ fn message_window(data_dir: &Path) -> Option<(HWND, u32)> {
 /// A second start of Claude does the same and ends, but only after it has loaded, which takes
 /// seconds. The message is Chromium's own, from `process_singleton_win.cc`.
 pub fn hand_over(data_dir: &Path, program: &Path, args: &[OsString], dir: &Path) -> bool {
-    let Some((window, pid)) = message_window(data_dir) else { return false };
-    let text = handover(program, args, dir);
+    hand_on(data_dir, &handover(program, args, dir))
+}
+
+/// The same with a text that another start has handed over.
+pub fn hand_on(data_dir: &Path, text: &[u16]) -> bool {
+    message_window(data_dir).is_some_and(|(window, pid)| hand_to(window, pid, text))
+}
+
+/// Does what a start of Claude does, whoever stands at the door.
+#[cfg(test)]
+pub fn knock(data_dir: &Path, program: &Path, args: &[OsString], dir: &Path) -> bool {
+    let door = doors(data_dir).next();
+    door.is_some_and(|window| owner(window).is_some_and(|pid| hand_to(window, pid, &handover(program, args, dir))))
+}
+
+fn hand_to(window: HWND, pid: u32, text: &[u16]) -> bool {
     let data = COPYDATASTRUCT { dwData: 0, cbData: (text.len() * 2) as u32, lpData: text.as_ptr().cast_mut().cast() };
     let mut answer = 0;
     // SAFETY: `data` and the text it points to outlive the call, which waits for the answer.
@@ -235,6 +282,12 @@ pub fn bring_forward(hwnd: isize) -> bool {
         }
         SetForegroundWindow(hwnd) != 0
     }
+}
+
+/// Takes a window off the screen without waiting for its program.
+pub fn hide(hwnd: isize) {
+    // SAFETY: a stale handle only makes the call fail.
+    unsafe { ShowWindowAsync(hwnd as HWND, SW_HIDE) };
 }
 
 pub fn is_in_front(hwnd: isize) -> bool {
@@ -674,15 +727,15 @@ fn look_for_claude() -> (Vec<ClaudeProcess>, Vec<u32>) {
     (claudes, perrons)
 }
 
-/// The Claude that Windows itself has started within this time, and not a Claude or Perron.
-pub fn bare_start(within: Duration) -> Option<u32> {
+/// The Claude of this age that Windows itself has started, and not a Claude or Perron.
+pub fn bare_start(age: Range<Duration>) -> Option<u32> {
     let (claudes, perrons) = look_for_claude();
-    youngest_bare(&claudes, &perrons, within)
+    youngest_bare(&claudes, &perrons, &age)
 }
 
-fn youngest_bare(claudes: &[ClaudeProcess], perrons: &[u32], within: Duration) -> Option<u32> {
+fn youngest_bare(claudes: &[ClaudeProcess], perrons: &[u32], age: &Range<Duration>) -> Option<u32> {
     let is_bare = |p: &&ClaudeProcess| !perrons.contains(&p.parent) && !claudes.iter().any(|other| other.pid == p.parent);
-    claudes.iter().filter(|p| p.age <= within).filter(is_bare).min_by_key(|p| p.age).map(|p| p.pid)
+    claudes.iter().filter(|p| age.contains(&p.age)).filter(is_bare).min_by_key(|p| p.age).map(|p| p.pid)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -890,7 +943,10 @@ mod tests {
         let process = |pid, parent, seconds| ClaudeProcess { pid, parent, age: Duration::from_secs(seconds) };
         // 10 is an old window with a young page process, 20 was opened by Perron, 30 by Windows.
         let mut all = vec![process(10, 1, 900), process(11, 10, 1), process(20, 5, 1)];
-        let bare = |all: &[ClaudeProcess]| youngest_bare(all, &[5], Duration::from_secs(4));
+        let bare = |all: &[ClaudeProcess]| youngest_bare(all, &[5], &(Duration::from_secs(1)..Duration::from_secs(4)));
+        assert_eq!(bare(&all), None);
+        // Too young: it may still be answered at the door.
+        all.push(process(31, 1, 0));
         assert_eq!(bare(&all), None);
         all.push(process(30, 1, 2));
         assert_eq!(bare(&all), Some(30));

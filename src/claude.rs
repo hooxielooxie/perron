@@ -69,8 +69,16 @@ fn start_desktop(args: &[OsString]) -> io::Result<()> {
     if !has_desktop() {
         return Err(io::Error::new(io::ErrorKind::NotFound, not_installed()));
     }
+    let is_first = !args.iter().any(|arg| arg.to_string_lossy().starts_with("--user-data-dir="));
+    let _way = is_first.then(crate::door::step_aside);
     win::let_come_forward();
     win::spawn_detached(&desktop_command(), args, Some(&home())).map(drop)
+}
+
+/// Starts the first Claude with the arguments of a start that Perron has taken at its door.
+#[cfg(windows)]
+pub fn let_in(args: &[OsString]) -> io::Result<()> {
+    start_desktop(args)
 }
 
 /// Gives these arguments to the profile's Claude, if it runs, and says whether it took them.

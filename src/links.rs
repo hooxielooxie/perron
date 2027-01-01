@@ -265,7 +265,7 @@ fn when_repeated(link: &Link, seen: &[Seen], facts: &[Facts]) -> Option<Verdict>
     Some(same.map_or_else(|| ask_about_all(facts), |id| Verdict::Deliver(id.clone(), Why::Repeat)))
 }
 
-fn read_tail(path: &Path, max: u64) -> io::Result<String> {
+pub fn read_tail(path: &Path, max: u64) -> io::Result<String> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     file.seek(SeekFrom::Start(len.saturating_sub(max)))?;

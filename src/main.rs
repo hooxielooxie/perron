@@ -9,6 +9,8 @@ mod clicks;
 mod config;
 #[cfg_attr(unix, path = "desktop_unix.rs")]
 mod desktop;
+#[cfg(windows)]
+mod door;
 mod frames;
 mod health;
 mod lang;

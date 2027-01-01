@@ -55,7 +55,7 @@ flowchart TB
 | `health.rs` | What is wrong with a profile's sign-in: signed out, another account, two profiles in one workspace |
 | `sessions.rs` | Finds the Claude Code sessions of every profile and reads transcripts |
 | `live.rs` | What a session is doing: Claude at work, or an answer that waits |
-| `clicks.rs` | Windows only: takes a click on Claude's notification to the window it came from |
+| `clicks.rs`, `door.rs` | Windows only: take a click on Claude's notification to the window it came from, before the first Claude wakes up |
 | `frames.rs` | The frame in the profile's color around each Claude window |
 | `workspaces.rs` | Finds the names of workspaces in the page's own storage |
 | `limits.rs` | The plan's limits over time |
@@ -196,7 +196,7 @@ Added profiles live in `~/.perron/windows/<id>`. This is everything Perron reads
 | `plan-usage-history.json` | `samples`: time, workspace and the percent used of the 5-hour (`fh`) and weekly (`sd`) limits |
 | `claude-code-sessions/<account>/<workspace>/local_*.json` | `sessionId`, `cliSessionId`, `bridgeSessionIds`, `title`, `originCwd`, `cwd`, `lastActivityAt`, `isArchived` |
 | `IndexedDB/https_claude.ai_0.indexeddb.*` | The names of the workspaces that are open in some profile, found by their ids |
-| `logs/main.log`, `logs/main1.log` | The last line that says a sign-in was started. For the first profile on Windows the folder is `%LOCALAPPDATA%\Claude\Logs` |
+| `logs/main.log`, `logs/main1.log` | The last line that says a sign-in was started, and in the first profile's whether the app was started again (`second-instance`). For the first profile on Windows the folder is `%LOCALAPPDATA%\Claude\Logs` |
 
 From Claude Code it reads `oauthAccount` in `.claude.json` (account id, workspace id and name) and the transcripts
 in `~/.claude/projects`.
@@ -228,12 +228,24 @@ minute, but it has been seen to stop halfway until the computer was restarted. S
 minutes that the update seems stuck, and then it writes the processes of Claude that are still there to `starts.log`.
 
 **Clicks on notifications.** Windows answers a click on Claude's notification by starting the app, with nothing said
-about whose notification it was, and such a start belongs to the first profile's Claude. `clicks.rs` therefore watches
-the time of Windows' store of notifications, and reads the list only when that changes. Each one of Claude's names its
-session. If one goes and within 3 seconds there is a Claude that neither Perron nor another Claude has started, it was
-a click: Perron finds the profile that has the session, opens the session there, puts that window in front and writes a
-line to `links.log`. A first Claude that wasn't running before is asked to quit again. If anything is unclear, such as
-several notifications that go at once or a session that no profile has, Perron leaves everything as it is.
+about whose notification it was, and such a start belongs to the first profile's Claude. It must not even wake up, so
+`door.rs` takes these starts before they get there. A Claude that starts looks for the hidden message window of one that
+runs on its data folder, and if there is one, hands over its command line and ends without having shown anything. Perron
+keeps such a window for the app's own folder while there is more than one profile. Windows finds the newest of several
+first, so Perron stands before a first Claude that runs, too; it looks every 0.4 seconds whether it still does. A
+property, `Perron.Door`, tells Perron's other processes that this window is no Claude.
+
+With each start that comes to the door `clicks.rs` looks which notification has just gone. Each one of Claude's names its
+session. Perron finds the profile that has the session, opens it there, puts that window in front and writes a line to
+`links.log`. Every other start is passed on: to the first Claude as it came if that runs, otherwise Perron steps aside and
+starts it with the same arguments, without the switches that Claude adds to its own command line each time. So is a start
+after which several notifications have gone at once, or one whose session no profile has.
+
+If a start gets past the door, as it may when a new version of Claude does this another way, there is a second net:
+Perron watches the time of Windows' store of notifications. If one goes and within 3 seconds there is a Claude that
+neither Perron nor another Claude has started and that lives for longer than an answer at the door takes, or the line
+`second-instance` in the first one's `main.log`, it was a click. Then Perron puts the right window before the wrong one, and a first Claude that wasn't running before is hidden
+and asked to quit.
 
 **Windows from the tray.** Claude hides a window that is closed to the tray, and may leave it empty, all in one color,
 when it shows it again. Neither drawing it anew nor resizing it helps, only minimizing it and bringing it back. After
