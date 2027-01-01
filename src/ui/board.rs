@@ -533,6 +533,9 @@ impl App {
                 let work = self.at_work(profile);
                 Line { dot: Some(p.good), ..calm(work.as_deref().unwrap_or_else(|| self.windows.whereabouts(&profile.id))) }
             }
+            None if self.starts.is_held_back(&profile.id) => {
+                Line { dot: Some(p.rail), ..calm(tr("Windows is updating Claude…", "Windows обновляет Claude…")) }
+            }
             None if self.starting.contains_key(&profile.id) => {
                 Line { dot: Some(p.rail), ..calm(tr("Starting…", "Запускается…")) }
             }

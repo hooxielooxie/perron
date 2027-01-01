@@ -4,6 +4,8 @@
 mod claude;
 mod claude_code;
 mod cli;
+#[cfg(windows)]
+mod clicks;
 mod config;
 #[cfg_attr(unix, path = "desktop_unix.rs")]
 mod desktop;

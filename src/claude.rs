@@ -86,7 +86,7 @@ fn hand_over(_: &Profile, _: &[OsString]) -> bool {
 }
 
 /// The profile's window, if it is on the screen or minimized.
-fn window_of(profile: &Profile) -> Option<isize> {
+pub fn window_of(profile: &Profile) -> Option<isize> {
     let pid = win::pid_for_data_dir(&profile.data_path())?;
     win::app_windows().into_iter().find(|w| w.pid == pid).map(|w| w.hwnd)
 }
@@ -121,6 +121,25 @@ pub fn open_link(profile: &Profile, link: &str) -> io::Result<()> {
 pub fn go_to(profile: &Profile, link: &str) -> io::Result<()> {
     window_of(profile).map(win::bring_forward);
     if hand_over(profile, &link_args(profile, link)) { Ok(()) } else { open_link(profile, link) }
+}
+
+/// Notes which processes of Claude there still are while Windows doesn't start another: an update waits
+/// for all of them to end, so one of these may be what holds it up.
+pub fn note_stuck_start() {
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        let left: Vec<String> = win::claude_processes()
+            .into_iter()
+            .map(|p| format!("{} (from {}, runs for {} s)", p.pid, p.parent, p.age.as_secs()))
+            .collect();
+        let left = if left.is_empty() { "none".to_owned() } else { left.join(", ") };
+        let path = crate::config::perron_dir().join("starts.log");
+        if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(path) {
+            let now = Local::now().format("%Y-%m-%d %H:%M:%S");
+            let _ = writeln!(log, "{now}  Windows holds Claude back; its processes still there: {left}");
+        }
+    }
 }
 
 /// Sees to it that a window just opened comes forward and shows something. Waits for Claude, so

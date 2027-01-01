@@ -10,6 +10,7 @@ an issue.
 - [Two profiles are in one workspace](#two-profiles-are-in-one-workspace)
 - [A session is missing from the list](#a-session-is-missing-from-the-list)
 - [A Claude I closed comes back](#a-claude-i-closed-comes-back)
+- [Every Claude has closed and none opens](#every-claude-has-closed-and-none-opens)
 - [The limits are not shown, or are old](#the-limits-are-not-shown-or-are-old)
 - [The keys do nothing](#the-keys-do-nothing)
 - [Windows shows the old icon](#windows-shows-the-old-icon)
@@ -82,6 +83,16 @@ tray”. **Open all** shows it again, and so does **Side by side**.
 To close it for good, choose **Close this Claude** in the profile's **More** menu. Its sign-in and history stay. If you
 don't need this Claude for a while, turn on **Don’t open with the others** in the same menu: **Open all** and **Side by
 side** then leave it alone, and it opens only with its own button, its keys or one of its sessions.
+
+## Every Claude has closed and none opens
+
+To Windows all your Claudes are one app, so when one of them installs an update, Windows closes them all. A Claude does
+that by itself when it has been idle for about ten minutes and an update is waiting. Until the update is done Windows
+starts none of them, and Perron says **Windows is updating Claude…** under the profile you have opened. It opens by
+itself afterwards, usually within a minute.
+
+If nothing has happened after two minutes, the update is stuck. Restart the computer: Windows then finishes it.
+`starts.log` in the `.perron` folder says which processes of Claude were still there.
 
 ## The limits are not shown, or are old
 

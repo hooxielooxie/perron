@@ -31,8 +31,18 @@ pub struct Session {
     /// The id of the workspace whose limits it uses, if only one can be meant.
     #[serde(skip)]
     pub workspace: Option<String>,
+    /// The ids it goes by when it is used from another device. Claude's notifications name these too.
+    #[serde(skip)]
+    pub remote_ids: Vec<String>,
     /// In the account and workspace the window is signed in to now.
     pub is_reachable: bool,
+}
+
+impl Session {
+    /// Claude Desktop's own address of a Claude Code session.
+    pub fn link(&self) -> String {
+        format!("claude://claude.ai/epitaxy/{}", self.id)
+    }
 }
 
 /// The few fields Perron needs from the app's session file.
@@ -51,6 +61,15 @@ struct Record {
     last_activity_at: i64,
     #[serde(default)]
     is_archived: bool,
+    /// A list of ids. Read loosely: a session must not be missing because of these.
+    #[serde(default)]
+    bridge_session_ids: Value,
+}
+
+impl Record {
+    fn remote_ids(&self) -> Vec<String> {
+        self.bridge_session_ids.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+    }
 }
 
 /// Session files are large and rarely change, so each is parsed once per change.
@@ -102,6 +121,7 @@ impl Index {
                             }
                         };
                         let Some(r) = record else { continue };
+                        let remote_ids = r.remote_ids();
                         let workspace = org.file_name().and_then(|n| n.to_str()).map(str::to_owned);
                         if let (Some(transcript), Some(workspace)) = (&r.cli_session_id, &workspace) {
                             homes.entry(transcript.clone()).or_default().insert(workspace.clone());
@@ -115,6 +135,7 @@ impl Index {
                             archived: r.is_archived,
                             transcript_id: r.cli_session_id,
                             workspace,
+                            remote_ids,
                             is_reachable,
                         };
                         // One window can hold a session under several workspaces.
@@ -220,6 +241,7 @@ pub fn terminal_sessions(known: &[Session]) -> Vec<Session> {
                 archived: false,
                 transcript_id: Some(id.to_owned()),
                 workspace: None,
+                remote_ids: Vec::new(),
                 is_reachable: true,
             });
         }
@@ -582,6 +604,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn strange_remote_ids_do_not_hide_a_session() {
+        let ids = |more: &str| {
+            let record: Record = serde_json::from_str(&format!(r#"{{"sessionId":"local_1"{more}}}"#)).unwrap();
+            record.remote_ids()
+        };
+        assert_eq!(ids(r#","bridgeSessionIds":["session_1","session_2"]"#), ["session_1", "session_2"]);
+        for strange in ["", r#","bridgeSessionIds":null"#, r#","bridgeSessionIds":{"a":1}"#, r#","bridgeSessionIds":[7]"#] {
+            assert!(ids(strange).is_empty(), "{strange}");
+        }
+    }
+
+    #[test]
     fn messages_keep_words_and_tool_calls_only() {
         let user = r#"{"type":"user","timestamp":"t1","message":{"content":"Привет"}}"#;
         assert_eq!(parse_message(user, 100), Some(Message { from: "user", at: "t1".into(), text: "Привет".into() }));
@@ -727,6 +761,7 @@ mod tests {
             archived: false,
             transcript_id: None,
             workspace: None,
+            remote_ids: Vec::new(),
             is_reachable: true,
         };
         assert!(matches(&s, "САД garden"));

@@ -2,6 +2,8 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, channel};
+use std::{io, thread};
 
 use chrono::{DateTime, Local};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Ui, ViewportCommand, pos2, vec2};
@@ -29,6 +31,8 @@ pub struct Chooser {
     in_front: Option<String>,
     names: Names,
     error: Option<String>,
+    /// The profile that is getting the answer. Windows can hold that back for as long as it updates Claude.
+    under_way: Option<(Profile, Receiver<io::Result<()>>)>,
     /// The profile that got the answer, for the one who opened this window.
     picked: Rc<Cell<Option<Profile>>>,
     #[cfg(debug_assertions)]
@@ -97,6 +101,7 @@ impl Chooser {
             picked,
             names: Names::load(),
             error: None,
+            under_way: None,
             #[cfg(debug_assertions)]
             script: super::script::Script::load(&cc.egui_ctx),
         }
@@ -223,6 +228,10 @@ impl eframe::App for Chooser {
             ui.painter().rect_stroke(panel, 12, Stroke::new(1.0, p.line), StrokeKind::Inside);
             ui.add_space(12.0);
             ui.horizontal(|ui| {
+                if self.under_way.is_some() {
+                    ui.label(RichText::new(tr("Opening Claude…", "Claude открывается…")).small().color(p.dim));
+                    return;
+                }
                 if button(ui, tr("Give it to none", "Не отдавать никому")).clicked() {
                     note_none(&self.link);
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -232,10 +241,20 @@ impl eframe::App for Chooser {
                 }
             });
         });
-        if let Some(profile) = chosen {
-            match links::deliver(&self.link, &profile, &Why::ChosenByHand) {
+        if let Some(profile) = chosen.filter(|_| self.under_way.is_none()) {
+            let (tx, rx) = channel();
+            let (link, to, ctx) = (self.link.clone(), profile.clone(), ui.ctx().clone());
+            thread::spawn(move || {
+                let _ = tx.send(links::deliver(&link, &to, &Why::ChosenByHand));
+                ctx.request_repaint();
+            });
+            self.under_way = Some((profile, rx));
+        }
+        if let Some(done) = self.under_way.as_ref().and_then(|(_, done)| done.try_recv().ok()) {
+            let profile = self.under_way.take().map(|(profile, _)| profile);
+            match done {
                 Ok(()) => {
-                    self.picked.set(Some(profile));
+                    self.picked.set(profile);
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
                 Err(e) => self.error = Some(t!("Could not do it: {e}", "Не получилось: {e}")),

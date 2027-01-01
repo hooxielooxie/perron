@@ -198,7 +198,8 @@ There is no account, no telemetry and no server of ours.
 **Perron reads** from Claude's folders: the ids of the account and workspace, whether a sign-in is stored and whether
 Claude would like a new one, the history of plan usage, the log lines that say a sign-in was started, the titles,
 folders and conversations of Claude Code sessions, and the names of your workspaces. It looks at whether a token is
-there and never at what it contains.
+there and never at what it contains. On Windows it also sees which sessions Claude's notifications are about, so that a
+click leads to the right window; it doesn't read their text.
 
 **Perron writes** to `.perron` in your user folder: settings, workspace names, how much of the limits is used, a log of
 delivered links, and the folders of added profiles. The log has the address of a link without its sign-in code. To the

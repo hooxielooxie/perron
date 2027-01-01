@@ -481,9 +481,8 @@ impl App {
 
     pub(super) fn open_session(&mut self, session: &Session) {
         let Some(profile) = session.profile.as_deref().and_then(|id| self.config.get(id)).cloned() else { return };
-        // Claude Desktop's own address of a Claude Code session.
-        let link = format!("claude://claude.ai/epitaxy/{}", session.id);
-        self.check_opened(&profile, claude::go_to(&profile, &link));
+        let link = session.link();
+        self.reach(&profile, move |profile| claude::go_to(profile, &link));
     }
 
     /// One badge per profile; pressing it leaves only that profile's sessions, pressing it again
@@ -553,7 +552,8 @@ impl App {
         for profile in self.config.profiles.clone() {
             let row = menu_profile(ui, &self.config.badge(&profile), hex(&profile.color), &profile.name);
             if row.clicked() {
-                self.check_opened(&profile, claude::open_folder(&profile, &session.folder));
+                let folder = session.folder.clone();
+                self.reach(&profile, move |profile| claude::open_folder(profile, &folder));
             }
         }
     }
@@ -668,6 +668,7 @@ mod tests {
             archived: false,
             transcript_id: None,
             workspace: None,
+            remote_ids: Vec::new(),
             is_reachable: true,
         };
         let rows = arrange(vec![session("a", 0), session("b", 1), session("c", 30)], &["c".into()], Grouping::Day, now);

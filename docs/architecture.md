@@ -55,6 +55,7 @@ flowchart TB
 | `health.rs` | What is wrong with a profile's sign-in: signed out, another account, two profiles in one workspace |
 | `sessions.rs` | Finds the Claude Code sessions of every profile and reads transcripts |
 | `live.rs` | What a session is doing: Claude at work, or an answer that waits |
+| `clicks.rs` | Windows only: takes a click on Claude's notification to the window it came from |
 | `frames.rs` | The frame in the profile's color around each Claude window |
 | `workspaces.rs` | Finds the names of workspaces in the page's own storage |
 | `limits.rs` | The plan's limits over time |
@@ -70,6 +71,7 @@ In `ui/`, `mod.rs` holds the application's state and its loop, `board.rs` draws 
 `sheet.rs` is the one overlay everything else opens in, `widgets.rs` and `theme.rs` are the shared look, and `motion.rs`
 decides whether things may move, and moves them. `quick.rs` (with `fuzzy.rs`), `reader.rs`, `limits.rs`, `settings.rs`,
 `editor.rs` (with `picker.rs`), `chooser.rs`, `welcome.rs`, `windows.rs` and `installer.rs` hold one feature each.
+`starts.rs` starts Claude without making the window wait.
 `script.rs` exists in debug builds only: it plays the scripts of
 [`tools/look.py`](development.md#looking-at-the-window).
 
@@ -192,7 +194,7 @@ Added profiles live in `~/.perron/windows/<id>`. This is everything Perron reads
 | --- | --- |
 | `config.json` | `lastKnownAccountUuid` and `lastActiveOrgUuid`, the ids; whether `oauth:tokenCacheV2` or `oauth:tokenCache` is filled in, which means someone is signed in; whether `oauth:staleSessionLatch` is, which means Claude would like a new sign-in for one of its tokens. The contents of the token fields are not used, kept or logged |
 | `plan-usage-history.json` | `samples`: time, workspace and the percent used of the 5-hour (`fh`) and weekly (`sd`) limits |
-| `claude-code-sessions/<account>/<workspace>/local_*.json` | `sessionId`, `cliSessionId`, `title`, `originCwd`, `cwd`, `lastActivityAt`, `isArchived` |
+| `claude-code-sessions/<account>/<workspace>/local_*.json` | `sessionId`, `cliSessionId`, `bridgeSessionIds`, `title`, `originCwd`, `cwd`, `lastActivityAt`, `isArchived` |
 | `IndexedDB/https_claude.ai_0.indexeddb.*` | The names of the workspaces that are open in some profile, found by their ids |
 | `logs/main.log`, `logs/main1.log` | The last line that says a sign-in was started. For the first profile on Windows the folder is `%LOCALAPPDATA%\Claude\Logs` |
 
@@ -218,6 +220,20 @@ it, and `win::hand_over` sends the command line straight to the message window, 
 start does (`process_singleton_win.cc`). That form is not a public interface: if the message isn't answered, Perron
 starts Claude a second time after all. The answer to a sign-in always goes that slower way, because Claude confirms
 the message even if it can't read it, and a lost code would mean another sign-in.
+
+**While Claude updates.** To Windows all Claudes are one app. A Claude that is idle installs a waiting update by itself;
+Windows then closes every Claude, and a start of any returns only after the update is done. That takes a second to a
+minute, but it has been seen to stop halfway until the computer was restarted. So the window never waits for a start:
+`App::reach` has it done on a thread of its own. After 5 seconds Perron says that Windows is updating Claude, after 2
+minutes that the update seems stuck, and then it writes the processes of Claude that are still there to `starts.log`.
+
+**Clicks on notifications.** Windows answers a click on Claude's notification by starting the app, with nothing said
+about whose notification it was, and such a start belongs to the first profile's Claude. `clicks.rs` therefore watches
+the time of Windows' store of notifications, and reads the list only when that changes. Each one of Claude's names its
+session. If one goes and within 3 seconds there is a Claude that neither Perron nor another Claude has started, it was
+a click: Perron finds the profile that has the session, opens the session there, puts that window in front and writes a
+line to `links.log`. A first Claude that wasn't running before is asked to quit again. If anything is unclear, such as
+several notifications that go at once or a session that no profile has, Perron leaves everything as it is.
 
 **Windows from the tray.** Claude hides a window that is closed to the tray, and may leave it empty, all in one color,
 when it shows it again. Neither drawing it anew nor resizing it helps, only minimizing it and bringing it back. After
@@ -371,6 +387,7 @@ Everything is in `~/.perron`, or in the folder that the variable `PERRON_HOME` n
 | `state.json` | The last answer delivered to each profile, the fingerprints of the last links (a part of each one's SHA-256), the pressed **Sign in** button, the last failure, and whether Perron in the tray has said that its window can't open |
 | `workspaces.json` | Names of workspaces by id |
 | `links.log`, `links.old.log` | What came and where it went |
+| `starts.log` | When Windows held a start of Claude back for 2 minutes, and which processes of Claude there still were |
 | `limits/` | The limits of each workspace as sessions reported them: times and percentages |
 | `told-limits.json` | Which notifications about limits were already shown |
 | `updates.json`, `updates/` | When Perron last looked for a new version and what it found; the downloaded installer |

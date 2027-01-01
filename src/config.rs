@@ -40,10 +40,10 @@ pub fn perron_dir() -> PathBuf {
 
 /// Whether Perron makes something of this name in its folder. The program in `bin` is not meant.
 fn is_own_name(name: &str) -> bool {
-    const NAMES: [&str; 16] = [
+    const NAMES: [&str; 17] = [
         "config.json", "config.broken.json", "state.json", "workspaces.json", "links.log", "links.old.log",
         "told-limits.json", "updates.json", "updates", "perron.png", "lock", "show.sock", "mod", "terminals", "windows",
-        "limits",
+        "limits", "starts.log",
     ];
     // A crash can leave a file half written: `state.1234.tmp`, see `write_json`.
     let is_unfinished = |rest: &str| rest.split_once('.').is_some_and(|(stem, _)| NAMES.contains(&format!("{stem}.json").as_str()));

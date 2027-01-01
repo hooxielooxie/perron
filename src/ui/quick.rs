@@ -639,7 +639,7 @@ impl App {
             }
             Deed::NewSession(id, folder) => {
                 if let Some(profile) = self.config.get(&id).cloned() {
-                    self.check_opened(&profile, claude::open_folder(&profile, &folder));
+                    self.reach(&profile, move |profile| claude::open_folder(profile, &folder));
                 }
             }
             Deed::Terminal(id, folder) => self.terminal(&id, &folder),

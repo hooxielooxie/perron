@@ -503,11 +503,9 @@ impl App {
     }
 
     fn start_session(&mut self, profile: &Profile, folder: &Path) {
-        if !self.check(claude::open_folder(profile, folder)) {
+        let to = folder.to_owned();
+        if !self.reach(profile, move |profile| claude::open_folder(profile, &to)) {
             return;
-        }
-        if !self.is_running(&profile.id) {
-            self.starting.insert(profile.id.clone(), Instant::now());
         }
         let (name, folder) = (&profile.name, folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy());
         self.say(t!("New session in “{folder}” with “{name}”", "Новая сессия в «{folder}», профиль «{name}»"), false);

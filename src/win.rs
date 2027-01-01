@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, POINT, RECT, WAIT_OBJECT_0};
@@ -36,8 +36,10 @@ use windows_sys::Win32::System::RestartManager::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, GetProcessTimes, OpenProcess, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, STARTUPINFOW, TerminateProcess,
+    WaitForSingleObject,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows_sys::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, EnumWindows, FindWindowExW, GW_OWNER, GetClassNameW, GetCursorPos,
@@ -233,6 +235,19 @@ pub fn bring_forward(hwnd: isize) -> bool {
         }
         SetForegroundWindow(hwnd) != 0
     }
+}
+
+pub fn is_in_front(hwnd: isize) -> bool {
+    // SAFETY: only a question.
+    unsafe { GetForegroundWindow() == hwnd as HWND }
+}
+
+/// Windows lets a program bring a window forward only after a click or key in that program. An empty
+/// movement of the mouse sent by it counts as one; the mouse stays where it is.
+pub fn count_as_last_input() {
+    let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    // SAFETY: one entry, whose size is given.
+    unsafe { SendInput(1, &nothing, size_of::<INPUT>() as i32) };
 }
 
 /// Lets the program started next bring its window forward, as this one may after a click in it.
@@ -583,6 +598,15 @@ impl Process {
         if unsafe { TerminateProcess(self.handle as HANDLE, 1) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
     }
 
+    /// Where its program is.
+    fn path(&self) -> Option<String> {
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        // SAFETY: `len` holds the buffer's size in characters.
+        let is_known = unsafe { QueryFullProcessImageNameW(self.handle as HANDLE, 0, path.as_mut_ptr(), &mut len) } != 0;
+        is_known.then(|| String::from_utf16_lossy(&path[..len as usize]))
+    }
+
     fn started(&self) -> Option<FILETIME> {
         let [mut created, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
         // SAFETY: the handle allows this and the four places are valid.
@@ -607,9 +631,58 @@ impl Process {
     }
 }
 
-/// A time of Windows as one number, for comparing.
+/// A time of Windows as one number, for comparing: tenths of microseconds since 1601.
 fn moment(time: FILETIME) -> u64 {
     u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
+}
+
+/// How long ago a [`moment`] was.
+fn age(moment: u64) -> Duration {
+    const UNIX_EPOCH: Duration = Duration::from_secs(11_644_473_600);
+    let now = UNIX_EPOCH + SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    now.saturating_sub(Duration::from_micros(moment / 10))
+}
+
+/// A process of Claude Desktop, as against one of Claude Code, whose program has the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaudeProcess {
+    pub pid: u32,
+    pub parent: u32,
+    pub age: Duration,
+}
+
+pub fn claude_processes() -> Vec<ClaudeProcess> {
+    look_for_claude().0
+}
+
+/// Claude Desktop's processes, and those of Perron.
+fn look_for_claude() -> (Vec<ClaudeProcess>, Vec<u32>) {
+    let (mut claudes, mut perrons) = (Vec::new(), vec![std::process::id()]);
+    each_process(|entry| {
+        let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+        let (name, pid) = (String::from_utf16_lossy(&entry.szExeFile[..end]), entry.th32ProcessID);
+        if name.eq_ignore_ascii_case("perron.exe") {
+            perrons.push(pid);
+        } else if name.eq_ignore_ascii_case("claude.exe")
+            && let Some(process) = Process::with(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+            && process.path().is_some_and(|path| path.contains(r"\WindowsApps\Claude_"))
+            && let Some(started) = process.started()
+        {
+            claudes.push(ClaudeProcess { pid, parent: entry.th32ParentProcessID, age: age(moment(started)) });
+        }
+    });
+    (claudes, perrons)
+}
+
+/// The Claude that Windows itself has started within this time, and not a Claude or Perron.
+pub fn bare_start(within: Duration) -> Option<u32> {
+    let (claudes, perrons) = look_for_claude();
+    youngest_bare(&claudes, &perrons, within)
+}
+
+fn youngest_bare(claudes: &[ClaudeProcess], perrons: &[u32], within: Duration) -> Option<u32> {
+    let is_bare = |p: &&ClaudeProcess| !perrons.contains(&p.parent) && !claudes.iter().any(|other| other.pid == p.parent);
+    claudes.iter().filter(|p| p.age <= within).filter(is_bare).min_by_key(|p| p.age).map(|p| p.pid)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -810,6 +883,24 @@ mod tests {
         let started = |pid| Some(if pid == 9 { 0 } else { u64::from(pid) });
         assert_eq!(family(1, &[1, 5], &parents, started), [1, 2, 4, 3]);
         assert_eq!(family(5, &[1, 5], &parents, started), [5, 6]);
+    }
+
+    #[test]
+    fn a_bare_start_comes_from_neither_claude_nor_perron() {
+        let process = |pid, parent, seconds| ClaudeProcess { pid, parent, age: Duration::from_secs(seconds) };
+        // 10 is an old window with a young page process, 20 was opened by Perron, 30 by Windows.
+        let mut all = vec![process(10, 1, 900), process(11, 10, 1), process(20, 5, 1)];
+        let bare = |all: &[ClaudeProcess]| youngest_bare(all, &[5], Duration::from_secs(4));
+        assert_eq!(bare(&all), None);
+        all.push(process(30, 1, 2));
+        assert_eq!(bare(&all), Some(30));
+    }
+
+    #[test]
+    fn a_process_knows_its_program_and_its_age() {
+        let mine = Process::open(std::process::id()).unwrap();
+        assert!(mine.path().unwrap().ends_with(".exe"));
+        assert!(age(moment(mine.started().unwrap())) < Duration::from_secs(600));
     }
 
     #[test]

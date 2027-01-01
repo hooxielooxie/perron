@@ -17,6 +17,7 @@ mod reader;
 mod script;
 mod settings;
 mod sheet;
+mod starts;
 pub mod theme;
 mod welcome;
 mod widgets;
@@ -33,7 +34,7 @@ use chrono::{DateTime, Local};
 use eframe::egui::{self, Align, Layout, Ui, ViewportCommand, pos2, vec2};
 
 use crate::claude::{self, Status};
-use crate::config::{Config, Profile, State, home};
+use crate::config::{Config, State, home};
 use crate::desktop::{Event, Hotkeys, OnlyOne, Outbox, Tray, tray};
 use crate::frames::Frames;
 use crate::health;
@@ -170,6 +171,7 @@ pub struct App {
     starting: HashMap<String, Instant>,
     /// Profiles still to open, one after another: two cold starts at once slow each other down.
     queue: VecDeque<String>,
+    starts: starts::Starts,
     /// Where the system's folder dialog, on a thread of its own, leaves the profile's id and the folder.
     folder_picked: (Sender<(String, PathBuf)>, Receiver<(String, PathBuf)>),
     is_quitting: bool,
@@ -215,6 +217,7 @@ impl App {
             moves: board::Moves::default(),
             starting: HashMap::new(),
             queue: VecDeque::new(),
+            starts: starts::Starts::default(),
             folder_picked: channel(),
             is_quitting: false,
             is_hidden: starts_hidden,
@@ -226,6 +229,8 @@ impl App {
             config,
         };
         app.open_at_start();
+        #[cfg(windows)]
+        crate::clicks::follow(app.watcher.config.clone());
         app
     }
 
@@ -241,15 +246,6 @@ impl App {
         }
         let _ = self.watcher.poke.send(!self.is_hidden);
         done.is_ok()
-    }
-
-    /// The same after something was opened in a profile's window, which may need a hand to appear.
-    fn check_opened(&mut self, profile: &Profile, done: std::io::Result<()>) -> bool {
-        if done.is_ok() {
-            let profile = profile.clone();
-            thread::spawn(move || claude::tend(&profile));
-        }
-        self.check(done)
     }
 
     fn save(&mut self) {
@@ -288,9 +284,7 @@ impl App {
 
     fn open(&mut self, id: &str) {
         let Some(profile) = self.config.get(id).cloned() else { return };
-        if self.check_opened(&profile, claude::open(&profile)) && !self.is_running(id) {
-            self.starting.insert(id.to_owned(), Instant::now());
-        }
+        self.reach(&profile, claude::open);
     }
 
     fn open_all(&mut self) {
@@ -302,9 +296,7 @@ impl App {
 
     fn log_in(&mut self, id: &str) {
         let Some(profile) = self.config.get(id).cloned() else { return };
-        if self.check_opened(&profile, cli::begin_login(&profile)) && !self.is_running(id) {
-            self.starting.insert(id.to_owned(), Instant::now());
-        }
+        self.reach(&profile, cli::begin_login);
     }
 
     fn terminal(&mut self, id: &str, folder: &Path) {
@@ -468,13 +460,13 @@ impl App {
     }
 
     /// Starts the next profile that waits, once the one before it is up or has had 6 seconds. What is
-    /// not up after 30 seconds no longer counts as starting.
+    /// not up 30 seconds after Windows has started it no longer counts as starting.
     fn work_the_queue(&mut self, ctx: &egui::Context) {
         self.starting.retain(|id, since| {
             let is_up = self.now.statuses.get(id).is_some_and(|s| s.is_running);
-            !is_up && since.elapsed() < Duration::from_secs(30)
+            !is_up && (self.starts.is_under_way(id) || since.elapsed() < Duration::from_secs(30))
         });
-        let is_busy = self.starting.values().any(|since| since.elapsed() < Duration::from_secs(6));
+        let is_busy = self.starts.is_any_under_way() || self.starting.values().any(|since| since.elapsed() < Duration::from_secs(6));
         if !self.is_loaded || self.queue.is_empty() {
             return;
         }
@@ -523,6 +515,7 @@ impl eframe::App for App {
         }
         self.update_tick(ctx);
         self.windows_tick(ctx);
+        self.starts_tick(ctx);
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Show => self.show_window(ctx),
