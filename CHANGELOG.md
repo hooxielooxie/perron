@@ -6,6 +6,17 @@ What changed in Perron, for the people who use it. The format is that of
 
 ## [Unreleased]
 
+## [0.3.3] - 2027-01-01
+
+### Fixed
+
+- **Perron no longer freezes while Claude updates.** When one Claude installs an update, Windows closes them all and
+  starts none until it is done. Perron waited for that and didn't answer. Now it says what is going on and opens the
+  window afterwards, and if the update is stuck it says that restarting the computer helps.
+- **A click on Claude's notification leads to the right window.** Windows always took it to the first Claude, and even
+  started that one if it was closed. Perron now brings up the window and the session the notification was about, and
+  closes a Claude that was started only by the click.
+
 ## [0.3.2] - 2026-12-26
 
 ### Fixed
@@ -77,7 +88,8 @@ The first public version.
 - The tray icon, Ctrl+Alt+1…3, light and dark themes.
 - The Claude Code mod: `/perron`, and tools to list and read the sessions of the other windows.
 
-[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/hooxielooxie/perron/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.3
 [0.3.2]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.2
 [0.3.1]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.1
 [0.3.0]: https://github.com/hooxielooxie/perron/releases/tag/v0.3.0
